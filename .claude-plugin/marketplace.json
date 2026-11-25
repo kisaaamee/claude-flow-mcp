@@ -1,0 +1,12 @@
+{
+  "name": "flow-studio",
+  "description": "Flow Studio: AI content production for brands in Google Flow.",
+  "owner": { "name": "Mikita Valadzko", "url": "https://github.com/kisaaamee" },
+  "plugins": [
+    {
+      "name": "flow-studio",
+      "source": ".",
+      "description": "Conductor + prompt skills (social image packs, ad format choice, video production, cinematography, realism, animation) for Google Flow via claude-flow-mcp."
+    }
+  ]
+}
