@@ -91,6 +91,7 @@ Claude: cfm_fetch → acme_bakery-photos_styled-01.jpg … -07.jpg (2K), tiles r
 | `cfm_upload` | Upload `files` (`[{path, name?}]`) and/or a whole `folder`; default name `<brand>-<file name>` |
 | `cfm_fetch` | Download new tiles into `folder`; options `kind`, `quality` (`best` / `original`), `prefix`, `limit`, `titles`, `rename_in_flow` |
 | `cfm_rename` | Rename tiles in Flow: `[{title, to}]` (a title shared by several tiles is refused, not guessed) |
+| `cfm_delete` | Clear out a project: preview first (deletes nothing, returns the list and a `confirm` token), then a confirmed run deletes exactly that list. Select by `titles`, `failed: true`, or `downloaded_in: <folder>` (tiles already saved there by `cfm_fetch`). Never deletes tiles still rendering; keeps uploaded references unless `include_uploads` |
 | `cfm_result` | Collect a call that answered `still_working` (desktop clients give up on a call after ~60 s) |
 
 Every tool takes an optional `project_url` (`https://flow.google.com/project/<id>`); without it, the project open in
