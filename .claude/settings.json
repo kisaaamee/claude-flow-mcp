@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qE '\"file_path\": ?\"[^\"]*src(/|\\\\)[^\"]*\\.ts\"' || exit 0; npx tsc --noEmit 1>&2 || exit 2",
+            "timeout": 90,
+            "statusMessage": "Type-checking..."
+          }
+        ]
+      }
+    ]
+  }
+}
