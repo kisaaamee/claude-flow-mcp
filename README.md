@@ -35,6 +35,37 @@ Generation (`cfm_generate`, `cfm_agent`) starts a job and returns at once: there
 Built for the Kinowo Studio workflow (AI visuals and short films for small businesses), where every client has its
 own folder and every batch of pictures has its own sub-folder.
 
+## Flow Studio: the skills
+
+The repo also ships a set of [Claude skills](https://docs.claude.com/en/docs/agents-and-tools/agent-skills/overview)
+that turn the server into a small production studio. You drop in what you have about one or several brands, and
+Claude runs the job: analysis, prompts, references into Flow, generation, download and a first review of the results.
+
+| Skill | What it does |
+| --- | --- |
+| [`flow-studio`](skills/flow-studio/SKILL.md) | The conductor. Picks the workspace folder, routes the job to the skills below, uploads references, starts generations within an approved credit budget, fetches results and pre-sorts them into keep / maybe / reject |
+| [`social-image-pack`](skills/social-image-pack/SKILL.md) | From a local business's Instagram and website: 5 social media formats + 7 styled photos as Flow prompts, a first-contact message, and prospect search |
+| [`ad-format-picker`](skills/ad-format-picker/SKILL.md) | Picks the AI ad format for a brand (diagnosis, competitors, funnel) and writes preview-frame prompts |
+| [`video-production-agent`](skills/video-production-agent/SKILL.md) | A promo video checkpoint by checkpoint: assets, style, 5 ideas, shot list, characters, storyboard, clip prompts, edit list |
+| [`cinematography-director`](skills/cinematography-director/SKILL.md) | Camera, lenses, light, film stocks and grades; builds the STYLE BLOCK |
+| [`realism-pass`](skills/realism-pass/SKILL.md) | Anti-plastic check for every prompt with people or products |
+| [`animation-studio`](skills/animation-studio/SKILL.md) | Cartoon styles, mascot series and illustrated stories with voice-over |
+
+Skills that address you have a short **Settings** block at the top (studio name, outreach language, prospect area,
+workspace folder). Fill it in once. Replies follow the language you write in; generation prompts are always English.
+
+**Install in Claude Code** (the repo is also a plugin marketplace):
+
+```
+/plugin marketplace add kisaaamee/claude-flow-mcp
+/plugin install flow-studio@flow-studio
+```
+
+**Install in the Claude apps:** zip a skill's folder (for example `skills/flow-studio/`) and upload it as a skill
+in Claude's settings. Do this for each skill you want; `flow-studio` expects the other six to be installed too.
+
+The MCP server itself is set up separately, as described under [Setup](#setup).
+
 ## A typical session
 
 ```
@@ -60,6 +91,7 @@ Claude: cfm_fetch → acme_bakery-photos_styled-01.jpg … -07.jpg (2K), tiles r
 | `cfm_upload` | Upload `files` (`[{path, name?}]`) and/or a whole `folder`; default name `<brand>-<file name>` |
 | `cfm_fetch` | Download new tiles into `folder`; options `kind`, `quality` (`best` / `original`), `prefix`, `limit`, `titles`, `rename_in_flow` |
 | `cfm_rename` | Rename tiles in Flow: `[{title, to}]` (a title shared by several tiles is refused, not guessed) |
+| `cfm_delete` | Clear out a project: preview first (deletes nothing, returns the list and a `confirm` token), then a confirmed run deletes exactly that list. Select by `titles`, `failed: true`, or `downloaded_in: <folder>` (tiles already saved there by `cfm_fetch`). Never deletes tiles still rendering; keeps uploaded references unless `include_uploads` |
 | `cfm_result` | Collect a call that answered `still_working` (desktop clients give up on a call after ~60 s) |
 
 Every tool takes an optional `project_url` (`https://flow.google.com/project/<id>`); without it, the project open in

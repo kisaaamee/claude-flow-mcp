@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { Page } from "playwright-core";
@@ -5,7 +6,7 @@ import { chromeConnected, mainFlowPage, noProjectMessage, projectIdOf, projectPa
 import * as C from "./compose.js";
 import { CLIENTS_ROOT } from "./config.js";
 import { brandOf, defaultPrefix, listMedia, MEDIA_EXT, nextNumber, resolveClientPath, safeName, stageForUpload } from "./files.js";
-import { downloadTile, mediaIdOfTitle, renameTile, scanGrid, tileKey, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
+import { deleteTile, downloadTile, mediaIdOfTitle, renameTile, scanGrid, tileKey, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
 import { addSeen, baselineAt, seenSet, setBaseline } from "./state.js";
 
 // One Flow action at a time: two at once would fight over the same tab.
@@ -235,6 +236,108 @@ export async function rename(a: { project_url?: string; renames: { title: string
     done.push({ from: r.title, to });
   }
   return { renamed: done, ...(failed.length ? { failed } : {}) };
+}
+
+// ---------- delete (preview first, then a confirmed run) ----------
+
+const MAX_DELETE = 100;
+
+// Ties a confirmed run to exactly the selection that was previewed: any change in the grid gives another token.
+function selectionToken(projectId: string, tiles: Tile[]): string {
+  return createHash("sha256").update(projectId).update("\n").update(tiles.map((t) => t.key).sort().join("\n")).digest("hex").slice(0, 10);
+}
+
+export async function remove(a: {
+  project_url?: string;
+  titles?: string[];
+  failed: boolean;
+  downloaded_in?: string;
+  include_uploads: boolean;
+  dry_run: boolean;
+  confirm?: string;
+}) {
+  if (!a.titles?.length && !a.failed && !a.downloaded_in) {
+    throw new Error("Say what to delete: titles, failed: true, or downloaded_in: <folder>. Nothing is deleted by default.");
+  }
+  // Stems of the local copies: a tile whose title equals one of them is safely on disk (cfm_fetch names tiles so).
+  let localStems: Set<string> | undefined;
+  let localFolder: string | undefined;
+  if (a.downloaded_in) {
+    localFolder = resolveClientPath(a.downloaded_in);
+    if (!existsSync(localFolder) || !statSync(localFolder).isDirectory()) throw new Error(`Folder not found: ${localFolder}`);
+    localStems = new Set(listMedia(localFolder).flatMap((f) => [basename(f), basename(f, extname(f))]));
+  }
+
+  const { projectId, page } = await projectPage(a.project_url);
+  const tiles = await scanGrid(page);
+
+  const picked = new Map<string, { tile: Tile; why: string }>();
+  const notFound: string[] = [];
+  const ambiguous: string[] = [];
+  for (const title of a.titles ?? []) {
+    const exact = tiles.filter((t) => t.title === title);
+    const matches = exact.length ? exact : tiles.filter((t) => t.title.toLowerCase().startsWith(title.toLowerCase()));
+    if (!matches.length) notFound.push(title);
+    else if (matches.length > 1) ambiguous.push(`${title} (${matches.length} tiles)`);
+    else picked.set(matches[0].key, { tile: matches[0], why: "named" });
+  }
+  for (const t of tiles) {
+    if (picked.has(t.key)) continue;
+    if (a.failed && t.failed) picked.set(t.key, { tile: t, why: "failed in Flow" });
+    else if (localStems?.has(t.title)) picked.set(t.key, { tile: t, why: "already downloaded" });
+  }
+
+  const skipped: { title: string; why: string }[] = [];
+  const doomed: { tile: Tile; why: string }[] = [];
+  for (const p of picked.values()) {
+    if (p.tile.busy) skipped.push({ title: p.tile.title, why: "still rendering" });
+    else if (p.tile.upload && !a.include_uploads) skipped.push({ title: p.tile.title, why: "an uploaded reference (pass include_uploads: true to delete it)" });
+    else doomed.push(p);
+  }
+  if (doomed.length > MAX_DELETE) throw new Error(`${doomed.length} tiles selected; at most ${MAX_DELETE} per call. Narrow the selection.`);
+
+  const token = selectionToken(projectId, doomed.map((d) => d.tile));
+  const listing = doomed.map((d) => ({ ...view(d.tile), reason: d.why }));
+  const extras = {
+    ...(skipped.length ? { kept: skipped } : {}),
+    ...(notFound.length ? { not_found: notFound } : {}),
+    ...(ambiguous.length ? { ambiguous_refused: ambiguous } : {}),
+    ...(localFolder ? { compared_with: localFolder } : {}),
+  };
+  if (!doomed.length) return { project: page.url().replace(/\?.*$/, ""), deleted: [], note: "Nothing to delete.", ...extras };
+
+  if (a.dry_run || !a.confirm) {
+    return {
+      project: page.url().replace(/\?.*$/, ""),
+      preview: true,
+      would_delete: listing,
+      confirm: token,
+      note:
+        "Nothing deleted yet. Show this list to the user. Flow may not let deleted tiles be restored. " +
+        `Only after the user's clear yes, call again with the same selection, dry_run: false and confirm: "${token}".`,
+      ...extras,
+    };
+  }
+  if (a.confirm !== token) {
+    throw new Error("The selection changed since the preview (new, renamed or deleted tiles). Run the preview again and show the user the new list.");
+  }
+
+  const deleted: string[] = [];
+  const failedDeletes: { title: string; why: string }[] = [];
+  for (const d of doomed) {
+    const why = await deleteTile(page, d.tile);
+    if (why) {
+      failedDeletes.push({ title: d.tile.title, why });
+      if (/no Delete|confirm button/.test(why)) break; // the menu or dialog is not what this tool knows: stop, do not guess further
+    } else deleted.push(d.tile.title);
+  }
+  return {
+    project: page.url().replace(/\?.*$/, ""),
+    deleted,
+    ...(failedDeletes.length ? { failed: failedDeletes } : {}),
+    ...(deleted.length + failedDeletes.length < doomed.length ? { not_tried: doomed.length - deleted.length - failedDeletes.length } : {}),
+    ...extras,
+  };
 }
 
 // ---------- generation (fire and forget) ----------

@@ -1,0 +1,10 @@
+{
+  "name": "flow-studio",
+  "displayName": "Flow Studio",
+  "description": "Skills for producing AI images and promo videos for brands in Google Flow, conducted end to end through the claude-flow-mcp server.",
+  "version": "0.1.0",
+  "author": { "name": "Mikita Valadzko", "url": "https://github.com/kisaaamee" },
+  "repository": "https://github.com/kisaaamee/claude-flow-mcp",
+  "license": "MIT",
+  "keywords": ["google-flow", "ai-video", "nano-banana", "veo", "mcp", "advertising"]
+}

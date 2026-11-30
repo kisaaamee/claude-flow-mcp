@@ -190,6 +190,73 @@ async function closeMenus(page: Page): Promise<void> {
   await sleep(300);
 }
 
+// ---------- delete ----------
+
+// A menu item that deletes the tile. Its text must END with the word, so "Remove background" or "Delete text"
+// style edit actions never match; a leading icon ligature ("delete Delete") is fine.
+const DELETE_ITEM = /(^|\s)(delete|delete forever|move to trash|remove|usuń|удалить)\s*$/i;
+const CONFIRM_BUTTON = /(^|\s)(delete|delete forever|move to trash|remove|confirm|yes|usuń|удалить)\s*$/i;
+
+async function isMounted(page: Page, tile: Pick<Tile, "kind" | "mediaId" | "title">): Promise<boolean> {
+  return (await locatorFor(page, tile).count().catch(() => 0)) > 0;
+}
+
+async function waitGone(page: Page, tile: Tile, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await isMounted(page, tile))) return true;
+    await sleep(300);
+  }
+  return false;
+}
+
+// Deletes one tile through its menu (and Flow's confirmation, if it asks) and checks that the tile is gone.
+// Returns undefined on success, else why not. Never touches anything but this tile's own menu and its dialog.
+export async function deleteTile(page: Page, tile: Tile): Promise<string | undefined> {
+  let why = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await closeMenus(page);
+      let loc: Locator;
+      try {
+        loc = await findTile(page, tile);
+      } catch (err) {
+        // A slow first attempt may have worked after all.
+        if (attempt > 0) return undefined;
+        throw err;
+      }
+      const via = await openTileMenu(page, loc);
+      const item = page.locator('[role="menuitem"]:not([aria-disabled="true"])').filter({ hasText: DELETE_ITEM }).first();
+      if (!(await item.waitFor({ state: "visible", timeout: 4000 }).then(() => true, () => false))) {
+        why = `the tile menu (${via}) has no Delete; it offers: ${await offeredMenuItems(page)}`;
+        continue;
+      }
+      await item.click();
+      await sleep(700);
+      const dialog = page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').last();
+      if (await dialog.count()) {
+        const ok = dialog.getByRole("button").filter({ hasText: CONFIRM_BUTTON }).last();
+        if (!(await ok.isVisible().catch(() => false))) {
+          const offered = (await dialog.getByRole("button").allInnerTexts().catch(() => [] as string[])).map((t) => t.replace(/\s+/g, " ").trim());
+          why = `Flow asked to confirm, but the dialog has no recognisable confirm button (it offers: ${offered.join(" | ") || "nothing"})`;
+          await closeMenus(page);
+          break; // do not guess at a dialog we do not understand
+        }
+        await ok.click();
+      }
+      if (await waitGone(page, tile, 8000)) {
+        await closeMenus(page);
+        return undefined;
+      }
+      why = "the tile was still in the grid after Delete";
+    } catch (err) {
+      why = err instanceof Error ? err.message : String(err);
+    }
+  }
+  await closeMenus(page);
+  return why || "unknown reason";
+}
+
 // ---------- upload ----------
 
 // Uploads a file that already carries its final name; Flow titles the asset after the file name.
