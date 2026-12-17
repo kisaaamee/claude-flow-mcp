@@ -133,7 +133,8 @@ server.registerTool(
     description:
       "Download the finished images and clips that appeared in the Flow project since the last upload or fetch into a local folder, " +
       "numbered <prefix>-01, -02 ... in generation order, never overwriting files already there. Quality 'best' takes Flow's free upscale " +
-      "(2K image, 1080p video) and falls back to the original size. Each fetched tile is renamed in Flow to its file name, so it is never taken twice. " +
+      "(2K image, 1080p video) and falls back to the original size; 'original' reads a full-size image straight from the page, which is much faster. " +
+      "If Chrome closes mid-run it is started again and the run goes on. Each fetched tile is renamed in Flow to its file name, so it is never taken twice. " +
       "Tiles still rendering are left for the next call. No generation, no waiting for renders: call it when the user says the batch is done.",
     inputSchema: {
       project_url: projectUrl,
@@ -142,7 +143,7 @@ server.registerTool(
       quality: z.enum(["best", "original"]).default("best"),
       prefix: z.string().max(60).optional().describe("File name stem. Default: <brand>-<section>, e.g. acme_bakery-photos_styled."),
       limit: z.number().int().min(1).max(100).optional().describe("Take at most this many (the oldest new ones first)."),
-      titles: z.array(z.string().min(1)).max(100).optional().describe("Take exactly these tiles by title instead of 'everything new'."),
+      titles: z.array(z.string().min(1)).max(100).optional().describe("Take exactly these tiles by title instead of 'everything new'. Every tile carrying a title is taken, so two takes with one title give two files."),
       rename_in_flow: z.boolean().default(true),
     },
   },

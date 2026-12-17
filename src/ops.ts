@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { Page } from "playwright-core";
-import { chromeConnected, mainFlowPage, noProjectMessage, projectIdOf, projectPage } from "./browser.js";
+import { chromeConnected, english, mainFlowPage, noProjectMessage, projectIdOf, projectPage } from "./browser.js";
 import * as C from "./compose.js";
-import { CLIENTS_ROOT } from "./config.js";
+import { CLIENTS_ROOT, FLOW_ORIGIN } from "./config.js";
 import { brandOf, defaultPrefix, listMedia, MEDIA_EXT, nextNumber, resolveClientPath, safeName, stageForUpload } from "./files.js";
-import { deleteTile, downloadTile, mediaIdOfTitle, renameTile, scanGrid, tileKey, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
+import { deleteTile, downloadTile, isClosedError, mediaIdOfTitle, pageAlive, renameTile, scanGrid, tileKey, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
 import { addSeen, baselineAt, seenSet, setBaseline } from "./state.js";
 
 // One Flow action at a time: two at once would fight over the same tab.
@@ -151,7 +151,13 @@ export async function fetchNew(a: {
   mkdirSync(folder, { recursive: true });
   const prefix = safeName(a.prefix ?? "") || defaultPrefix(folder);
 
-  const { projectId, page } = await projectPage(a.project_url);
+  const opened = await projectPage(a.project_url);
+  const projectId = opened.projectId;
+  let page = opened.page;
+  // Chrome can close or crash mid-run: then it is started again, the project reopened, and the run goes on.
+  const reopen = async () => {
+    page = (await projectPage(english(`${FLOW_ORIGIN}/project/${projectId}`))).page;
+  };
   const seen = seenSet(projectId);
   if (!seen && !a.titles?.length) {
     throw new Error(
@@ -161,13 +167,21 @@ export async function fetchNew(a: {
   const tiles = await scanGrid(page, a.titles?.length ? undefined : seen);
   // Fetching by title on a project never seen before: take the baseline now, or everything else would look new later.
   if (!seen) setBaseline(projectId, tiles.filter((t) => !t.busy).map((t) => t.key));
-  let candidates = a.titles?.length
-    ? a.titles.map((title) => {
-        const t = tiles.find((x) => x.title === title) ?? tiles.find((x) => x.title.toLowerCase().startsWith(title.toLowerCase()));
-        if (!t) throw new Error(`No tile titled "${title}" in this project.`);
-        return t;
-      })
-    : tiles.filter((t) => !seen!.has(t.key) && !t.upload).reverse(); // grid is newest first; files are numbered oldest first
+  const notFound: string[] = [];
+  let candidates: Tile[];
+  if (a.titles?.length) {
+    // Every tile carrying a title is taken (Flow often gives the two takes of one prompt the same title), each once.
+    const picked = new Map<string, Tile>();
+    for (const title of a.titles) {
+      const exact = tiles.filter((x) => x.title === title);
+      const matches = exact.length ? exact : tiles.filter((x) => x.title.toLowerCase().startsWith(title.toLowerCase()));
+      if (!matches.length) notFound.push(title);
+      for (const t of [...matches].reverse()) if (!picked.has(t.key)) picked.set(t.key, t); // oldest take first
+    }
+    candidates = [...picked.values()];
+  } else {
+    candidates = tiles.filter((t) => !seen!.has(t.key) && !t.upload).reverse(); // grid is newest first; files are numbered oldest first
+  }
   if (a.kind !== "all") candidates = candidates.filter((t) => t.kind === a.kind);
   const rendering = candidates.filter((t) => t.busy);
   const failed = candidates.filter((t) => t.failed);
@@ -177,25 +191,39 @@ export async function fetchNew(a: {
   let n = nextNumber(folder, prefix);
   const saved: { title: string; files: string[]; size: string; renamed_in_flow?: string; rename_failed?: string }[] = [];
   const errors: string[] = [];
+  let restarts = 0;
   for (const tile of ready) {
     const stem = `${prefix}-${String(n).padStart(2, "0")}`;
-    try {
-      const got = await downloadTile(page, tile, join(folder, stem), a.quality);
-      n++;
-      const entry: (typeof saved)[number] = { title: tile.title, files: got.files, size: got.size };
-      const keys = [tile.key];
-      if (a.rename_in_flow) {
-        const failure = await renameTile(page, tile, stem);
-        if (failure) entry.rename_failed = failure;
-        else {
-          entry.renamed_in_flow = stem;
-          keys.push(tileKey(tile.kind, tile.mediaId, stem));
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (!pageAlive(page)) {
+          await reopen();
+          restarts++;
         }
+        const got = await downloadTile(page, tile, join(folder, stem), a.quality);
+        n++;
+        const entry: (typeof saved)[number] = { title: tile.title, files: got.files, size: got.size };
+        const keys = [tile.key];
+        if (a.rename_in_flow) {
+          if (!pageAlive(page)) {
+            await reopen().catch(() => {});
+            restarts++;
+          }
+          const failure = await renameTile(page, tile, stem);
+          if (failure) entry.rename_failed = failure;
+          else {
+            entry.renamed_in_flow = stem;
+            keys.push(tileKey(tile.kind, tile.mediaId, stem));
+          }
+        }
+        addSeen(projectId, keys);
+        saved.push(entry);
+        break;
+      } catch (err) {
+        if (attempt === 0 && (isClosedError(err) || !pageAlive(page))) continue; // reconnect and try this tile once more
+        errors.push(err instanceof Error ? err.message : String(err));
+        break;
       }
-      addSeen(projectId, keys);
-      saved.push(entry);
-    } catch (err) {
-      errors.push(err instanceof Error ? err.message : String(err));
     }
   }
   if (failed.length) addSeen(projectId, failed.map((t) => t.key));
@@ -206,6 +234,8 @@ export async function fetchNew(a: {
     ...(rendering.length ? { still_rendering: rendering.map((t) => t.title), note_rendering: "Not taken yet: call cfm_fetch again when they finish." } : {}),
     ...(failed.length ? { failed_in_flow: failed.map((t) => t.title) } : {}),
     ...(errors.length ? { errors } : {}),
+    ...(notFound.length ? { not_found: notFound } : {}),
+    ...(restarts ? { chrome_reopened: restarts } : {}),
     ...(!ready.length && !rendering.length && !failed.length ? { note: "Nothing new in the project since the last fetch or upload." } : {}),
   };
 }

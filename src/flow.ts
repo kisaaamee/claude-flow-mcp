@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Locator, Page } from "playwright-core";
@@ -289,20 +289,85 @@ function snapshotDownloads(): Set<string> {
   return s;
 }
 
-// Chrome can lose this setting whenever another debugger attaches, so it is set before every download. If it is
-// lost anyway, the file lands in ~/Downloads, which is watched too.
-async function routeDownloads(page: Page): Promise<void> {
-  mkdirSync(DOWNLOAD_DIR, { recursive: true });
-  const session = await page.context().newCDPSession(page);
-  await session.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: DOWNLOAD_DIR, eventsEnabled: true }).catch(() => {});
-  await session.detach().catch(() => {});
+// True when the error means the tab, its context or the whole Chrome went away: retrying on the same page is pointless.
+export function isClosedError(err: unknown): boolean {
+  const m = err instanceof Error ? err.message : String(err);
+  return /has been closed|Target closed|browser has disconnected|Browser closed|Session closed|Target page, context or browser/i.test(m);
 }
 
-async function waitForArrival(before: Set<string>, timeoutMs: number): Promise<string | undefined> {
+export function pageAlive(page: Page): boolean {
+  return !page.isClosed() && page.context().browser()?.isConnected() !== false;
+}
+
+// Chrome can lose this setting whenever another debugger attaches, so it is set before every download. If it is
+// lost anyway, the file lands in ~/Downloads, which is watched too. A browser-level session is used: a page-level
+// one cannot be opened on a tab that is going away, and the setting is browser-wide anyway.
+async function routeDownloads(page: Page): Promise<void> {
+  mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  if (!pageAlive(page)) throw new Error("Target page, context or browser has been closed");
+  const browser = page.context().browser();
+  const session = browser ? await browser.newBrowserCDPSession() : await page.context().newCDPSession(page);
+  try {
+    await session.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: DOWNLOAD_DIR, eventsEnabled: true }).catch(() => {});
+  } finally {
+    await session.detach().catch(() => {});
+  }
+}
+
+// Fast path for an image's original size: the tile's own picture, read by the page itself (so with Flow's cookies)
+// and written to disk, with no menu and no Chrome download. Taken only when the picture is full size; a thumbnail
+// (narrower than minWidth) returns undefined and the menu download is used instead.
+async function directImage(page: Page, tile: Tile, stem: string, minWidth = 1000): Promise<{ files: string[]; size: string } | undefined> {
+  if (tile.kind !== "image" || !tile.mediaId) return undefined;
+  const loc = await findTile(page, tile);
+  const got = await loc
+    .evaluate(async (el, min) => {
+      const imgs = [...el.querySelectorAll("img")].filter((i) => (i.currentSrc || i.src) && !(i.currentSrc || i.src).startsWith("data:"));
+      const src = imgs.sort((a, b) => b.naturalWidth - a.naturalWidth)[0];
+      if (!src) return { why: "no picture in the tile" };
+      const url = src.currentSrc || src.src;
+      // googleusercontent-style addresses carry a size suffix (=w512-h512...); =s0 asks for the original.
+      const sized = /googleusercontent\.com\//.test(url);
+      const candidates = [...new Set([sized ? url.replace(/=([swh]\d+[^/?#]*|[a-z]\d+(-[a-z0-9]+)*)$/i, "=s0") : url, url])];
+      let last = "";
+      for (const c of candidates) {
+        try {
+          const res = await fetch(c, { credentials: "include", signal: AbortSignal.timeout(30_000) });
+          if (!res.ok) { last = `HTTP ${res.status}`; continue; }
+          const blob = await res.blob();
+          if (!blob.type.startsWith("image/")) { last = `not an image (${blob.type})`; continue; }
+          const bmp = await createImageBitmap(blob);
+          const { width, height } = bmp;
+          bmp.close();
+          if (width < min) { last = `only ${width}x${height}`; continue; }
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          return { b64: btoa(bin), width, height };
+        } catch (e) {
+          last = String(e);
+        }
+      }
+      return { why: last || "no usable address" };
+    }, minWidth)
+    .catch((e: unknown) => {
+      if (isClosedError(e)) throw e;
+      return { why: String(e) };
+    });
+  if (!("b64" in got) || !got.b64) return undefined;
+  mkdirSync(DOWNLOAD_DIR, { recursive: true });
+  const tmp = join(DOWNLOAD_DIR, `direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  writeFileSync(tmp, Buffer.from(got.b64, "base64"));
+  return { files: placeDownload(tmp, stem), size: `Original size (${got.width}x${got.height}, direct)` };
+}
+
+async function waitForArrival(page: Page, before: Set<string>, timeoutMs: number): Promise<string | undefined> {
   const deadline = Date.now() + timeoutMs;
   let last: { path: string; size: number } | undefined;
   while (Date.now() < deadline) {
     await sleep(300);
+    // Chrome gone: nothing more will arrive, and the caller should reconnect rather than wait out the clock.
+    if (!pageAlive(page)) throw new Error("Target page, context or browser has been closed while waiting for the download");
     for (const dir of [DOWNLOAD_DIR, SYSTEM_DOWNLOADS]) {
       if (!existsSync(dir)) continue;
       for (const f of readdirSync(dir)) {
@@ -321,11 +386,19 @@ export type Quality = "best" | "original";
 
 // Downloads one tile to <stem>.<ext>. "best" = the free upscale (2K image / 1080p video), falling back to the
 // original size when the upscale is not offered or does not arrive in time.
+// A closed tab or Chrome is thrown as is (not retried here), so the caller can reconnect and try the tile again.
 export async function downloadTile(page: Page, tile: Tile, stem: string, quality: Quality): Promise<{ files: string[]; size: string }> {
-  const upscaleWait = tile.kind === "video" ? 240_000 : 120_000;
+  const upscaleWait = tile.kind === "video" ? 240_000 : 90_000;
   const plan: ("upscaled" | "original")[] = quality === "best" ? ["upscaled", "original"] : ["original"];
   let lastError = "";
   for (const want of plan) {
+    if (want === "original") {
+      const direct = await directImage(page, tile, stem).catch((err: unknown) => {
+        if (isClosedError(err) || !pageAlive(page)) throw err;
+        return undefined; // anything else: the menu download below
+      });
+      if (direct) return direct;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         await routeDownloads(page);
@@ -351,7 +424,7 @@ export async function downloadTile(page: Page, tile: Tile, stem: string, quality
           await choice.click();
         }
         const label = hasSubmenu ? (await choice.innerText().catch(() => want)).replace(/\s+/g, " ").trim() : "default";
-        const arrived = await waitForArrival(before, want === "upscaled" ? upscaleWait : 120_000);
+        const arrived = await waitForArrival(page, before, want === "upscaled" ? upscaleWait : 120_000);
         await closeMenus(page);
         if (!arrived) {
           lastError = `${want} download did not arrive`;
@@ -360,6 +433,7 @@ export async function downloadTile(page: Page, tile: Tile, stem: string, quality
         }
         return { files: placeDownload(arrived, stem), size: label.replace(/^(download|file_download)\s*/i, "") };
       } catch (err) {
+        if (isClosedError(err) || !pageAlive(page)) throw err;
         lastError = err instanceof Error ? err.message : String(err);
         await closeMenus(page);
         await sleep(1500);
