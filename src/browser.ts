@@ -115,6 +115,26 @@ export function noProjectMessage(): string {
   );
 }
 
+// Flow hides its top bar (with "Add media menu") while the grid is scrolled down, and a tile menu left open blocks
+// clicks with its backdrop: close any menu and scroll the grid back to the top.
+async function resetView(page: Page): Promise<void> {
+  if (await page.locator(".cdk-overlay-backdrop.cdk-overlay-backdrop-showing").count().catch(() => 0)) {
+    await page.keyboard.press("Escape").catch(() => {});
+    await sleep(300);
+    const showing = page.locator(".cdk-overlay-backdrop.cdk-overlay-backdrop-showing");
+    for (let i = 0; i < 4 && (await showing.count().catch(() => 0)); i++) {
+      await showing.last().click({ force: true, position: { x: 2, y: 2 }, timeout: 3000 }).catch(() => {});
+      await sleep(300);
+    }
+  }
+  await page
+    .evaluate(() => {
+      for (const box of document.querySelectorAll<HTMLElement>(".page-container")) if (box.scrollTop) box.scrollTop = 0;
+    })
+    .catch(() => {});
+  await sleep(400);
+}
+
 // Returns the Flow tab showing the project's grid (All media). With no project_url, the project already open in the
 // server's Chrome is used; with none open, it fails with NO_PROJECT_OPEN so the assistant asks the user.
 export async function projectPage(projectUrl?: string): Promise<{ page: Page; projectId: string }> {
@@ -138,6 +158,7 @@ export async function projectPage(projectUrl?: string): Promise<{ page: Page; pr
     await page.goto(grid, { waitUntil: "domcontentloaded" });
   }
   signedInOrThrow(page);
+  await resetView(page);
   await page.getByRole("button", { name: "Add media menu" }).waitFor({ state: "visible", timeout: 30_000 }).catch(() => {
     throw new Error("The Flow project page did not finish loading (no 'Add media menu' button after 30 s).");
   });

@@ -6,7 +6,7 @@ import { chromeConnected, english, mainFlowPage, noProjectMessage, projectIdOf, 
 import * as C from "./compose.js";
 import { CLIENTS_ROOT, FLOW_ORIGIN } from "./config.js";
 import { brandOf, defaultPrefix, listMedia, MEDIA_EXT, nextNumber, resolveClientPath, safeName, stageForUpload } from "./files.js";
-import { deleteTile, downloadTile, isClosedError, mediaIdOfTitle, pageAlive, renameTile, scanGrid, tileKey, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
+import { deleteTile, downloadTile, isClosedError, mediaIdOfTitle, pageAlive, renameTile, scanGrid, tileKey, toTop, uploadFile, type Kind, type Quality, type Tile } from "./flow.js";
 import { addSeen, baselineAt, seenSet, setBaseline } from "./state.js";
 
 // One Flow action at a time: two at once would fight over the same tab.
@@ -227,6 +227,8 @@ export async function fetchNew(a: {
     }
   }
   if (failed.length) addSeen(projectId, failed.map((t) => t.key));
+  // Leave the grid at the top: Flow hides its top bar while it is scrolled down.
+  if (pageAlive(page)) await toTop(page).catch(() => {});
 
   return {
     folder,
