@@ -175,11 +175,14 @@ async function openTileMenu(page: Page, tile: Locator): Promise<"toolbar" | "rig
     await sleep(400);
     const more = tile.getByRole("button", { name: "More options" });
     if (await more.waitFor({ state: "visible", timeout: 2500 }).then(() => true, () => false)) {
-      await more.click();
-      return "toolbar";
+      // Already open (a menu left over from the last step): use it rather than click through its backdrop.
+      if ((await more.getAttribute("aria-expanded").catch(() => null)) === "true" && (await page.locator('[role="menuitem"]').count())) return "toolbar";
+      if (await more.click({ timeout: 5000 }).then(() => true, () => false)) return "toolbar";
+      await closeMenus(page);
     }
   }
-  await tile.click({ button: "right" });
+  await closeMenus(page);
+  await tile.click({ button: "right", timeout: 5000 });
   return "right-click";
 }
 
@@ -188,10 +191,17 @@ async function offeredMenuItems(page: Page): Promise<string> {
   return items.map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean).join(" | ") || "nothing";
 }
 
+// Escape alone does not always close Flow's tile menu (seen after a Download submenu): its transparent backdrop then
+// stays and swallows every later click, so any backdrop still showing is clicked away too.
 async function closeMenus(page: Page): Promise<void> {
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()).catch(() => {});
   await page.keyboard.press("Escape").catch(() => {});
   await sleep(300);
+  const showing = page.locator(".cdk-overlay-backdrop.cdk-overlay-backdrop-showing");
+  for (let i = 0; i < 4 && (await showing.count().catch(() => 0)); i++) {
+    await showing.last().click({ force: true, position: { x: 2, y: 2 }, timeout: 3000 }).catch(() => {});
+    await sleep(300);
+  }
 }
 
 // ---------- delete ----------
