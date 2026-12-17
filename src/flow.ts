@@ -142,8 +142,12 @@ function locatorFor(page: Page, tile: Pick<Tile, "kind" | "mediaId" | "title">):
 
 // The grid is virtual: a tile further down is not in the page until scrolled to.
 async function findTile(page: Page, tile: Pick<Tile, "kind" | "mediaId" | "title">): Promise<Locator> {
-  await toTop(page);
   const loc = locatorFor(page, tile);
+  if (await loc.count()) {
+    await loc.scrollIntoViewIfNeeded().catch(() => {});
+    return loc;
+  }
+  await toTop(page);
   for (let i = 0; i < 120; i++) {
     if (await loc.count()) {
       await loc.scrollIntoViewIfNeeded().catch(() => {});
@@ -410,26 +414,32 @@ export async function downloadTile(page: Page, tile: Tile, stem: string, quality
           const offered = await page.locator('[role="menuitem"]').allInnerTexts().catch(() => []);
           throw new Error(offered.length ? `the tile menu has no Download (it offers: ${offered.map((t) => t.trim()).join(" | ")})` : "the tile menu did not open");
         }
+        // The size submenu opens on hover; a click alone sometimes leaves it shut (seen on tiles at the right edge).
+        await download.hover().catch(() => {});
         await download.click();
         const enabled = page.locator('[role="menuitem"]:not([aria-disabled="true"]):not([disabled])');
         const choice = enabled.filter({ hasText: want === "upscaled" ? /upscaled/i : /original/i }).first();
-        const hasSubmenu = await choice.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false);
+        let hasSubmenu = await choice.waitFor({ state: "visible", timeout: 2500 }).then(() => true, () => false);
+        if (!hasSubmenu) {
+          await download.press("ArrowRight").catch(() => {});
+          hasSubmenu = await choice.waitFor({ state: "visible", timeout: 2500 }).then(() => true, () => false);
+        }
         if (!hasSubmenu) {
           if (want === "upscaled") {
+            lastError = "Flow showed no upscaled size in the Download menu";
             await closeMenus(page);
-            break; // no free upscale offered: go to the original
+            break; // go to the original (read from the page first)
           }
-          // No size submenu at all: the click on Download already started it.
+          // No size submenu at all: the click on Download may have started the file by itself.
         } else {
           await choice.click();
         }
         const label = hasSubmenu ? (await choice.innerText().catch(() => want)).replace(/\s+/g, " ").trim() : "default";
-        const arrived = await waitForArrival(page, before, want === "upscaled" ? upscaleWait : 120_000);
+        const arrived = await waitForArrival(page, before, want === "upscaled" ? upscaleWait : hasSubmenu ? 120_000 : 20_000);
         await closeMenus(page);
         if (!arrived) {
           lastError = `${want} download did not arrive`;
-          if (want === "upscaled") break;
-          continue;
+          break; // reopening the same menu again only makes the page jump: move on
         }
         return { files: placeDownload(arrived, stem), size: label.replace(/^(download|file_download)\s*/i, "") };
       } catch (err) {
@@ -439,6 +449,14 @@ export async function downloadTile(page: Page, tile: Tile, stem: string, quality
         await sleep(1500);
       }
     }
+  }
+  // Every menu route failed: an image can still be read straight from the page, at whatever size it is shown.
+  if (tile.kind === "image") {
+    const direct = await directImage(page, tile, stem, 0).catch((err: unknown) => {
+      if (isClosedError(err) || !pageAlive(page)) throw err;
+      return undefined;
+    });
+    if (direct) return { ...direct, size: `${direct.size}; the Download menu failed: ${lastError}` };
   }
   throw new Error(`Could not download "${tile.title}": ${lastError || "unknown reason"}.`);
 }
