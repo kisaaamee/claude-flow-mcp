@@ -6,7 +6,7 @@ MCP server (TypeScript, ESM, Node >=20) that automates Google Flow through a ded
 
 ## Commands
 
-- `npm run build` (tsc to `dist/`) is the only check. There are no tests, lint or CI. `dist/` is gitignored, so build before `npm start` or `npm run login`.
+- `npm run build` (tsc to `dist/`) type-checks. `npm test` builds and checks Flow Agent's panel against a copy of its markup in a headless Chrome (no sign-in). There is no lint or CI. `dist/` is gitignored, so build before `npm start` or `npm run login`.
 - `npm run login` opens the server's own Chrome for the one-time manual Google sign-in. The server never enters passwords.
 
 ## Gotchas

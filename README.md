@@ -32,6 +32,17 @@ You generate in Flow by hand. The assistant (Claude or any MCP client) does the 
 
 Generation (`cfm_generate`, `cfm_agent`) starts a job and returns at once: there is no polling and no waiting for renders.
 
+Flow Agent answers in its side panel, and the assistant can follow that conversation too:
+
+- `cfm_agent` takes a `session` (`new`, or a session's title), so each character or product keeps its own references;
+- `cfm_agent_sessions` lists the sessions, `cfm_agent_read` returns the answer: text, pictures, offered buttons, a used-up
+  image quota, and whether the agent is still working (`wait_seconds` waits for it);
+- `cfm_agent_choose` presses an offered button such as "Switch to Nano Banana 2.1", and refuses one that can cost money
+  until the user agrees;
+- `cfm_agent_save` saves the pictures at full size under their sheet names: "WITCH RUN: ..." becomes `witch_run-01`.
+
+The project's agent settings (ask before video, aspect, outputs) stay as they are unless a call sets them.
+
 Built for the Kinowo Studio workflow (AI visuals and short films for small businesses), where every client has its
 own folder and every batch of pictures has its own sub-folder.
 

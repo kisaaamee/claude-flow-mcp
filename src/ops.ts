@@ -2,7 +2,9 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import type { Page } from "playwright-core";
-import { chromeConnected, english, mainFlowPage, noProjectMessage, projectIdOf, projectPage } from "./browser.js";
+import { chromeConnected, english, mainFlowPage, noProjectMessage, projectIdOf, projectPage, sleep } from "./browser.js";
+import * as A from "./agent.js";
+import { costsMoney } from "./agent-text.js";
 import * as C from "./compose.js";
 import { CLIENTS_ROOT, FLOW_ORIGIN } from "./config.js";
 import { brandOf, defaultPrefix, listMedia, MEDIA_EXT, nextNumber, resolveClientPath, safeName, stageForUpload } from "./files.js";
@@ -464,10 +466,11 @@ export async function generate(a: {
 export async function agent(a: {
   project_url?: string;
   prompt: string;
+  session?: string;
   references: string[];
   aspect?: string;
-  count: number;
-  confirm: "never" | "always";
+  count?: number;
+  confirm: "keep" | "never" | "always";
   allow_video: boolean;
   acknowledge_cost: boolean;
   guard_line: boolean;
@@ -489,7 +492,10 @@ export async function agent(a: {
   }
 
   await C.setAgent(page, true);
-  const notes = await C.setAgentSettings(page, { confirm: a.confirm === "never" ? "Never" : "Always", aspect: a.aspect, count: a.count });
+  const confirm = a.confirm === "keep" ? undefined : a.confirm === "never" ? "Never" : "Always";
+  const notes = await C.setAgentSettings(page, { confirm, aspect: a.aspect, count: a.count });
+  await A.openPanel(page);
+  const session = a.session ? await A.openSession(page, a.session) : await A.sessionTitle(page);
   await C.clearPrompt(page);
   for (const t of refs) await C.attach(page, C.plusButton(page), t);
   if (refs.length) {
@@ -503,11 +509,77 @@ export async function agent(a: {
   await C.start(page);
   return {
     sent_to_agent: true,
+    session,
     confirm: a.confirm,
     ...(refs.length ? { references: refs } : {}),
     ...(uploaded.length ? { uploaded } : {}),
     ...(notes.length ? { notes } : {}),
-    note: "Sent; not waiting. Flow Agent is left on while it works; the next cfm_generate turns it off. Fetch with cfm_fetch when the batch is done.",
+    note:
+      "Sent; not waiting. Call cfm_agent_read to see the answer (a used-up quota, a question, or the pictures), then cfm_agent_save or " +
+      "cfm_fetch. Flow may rename the session after a message: use the title cfm_agent_read returns. The next cfm_generate turns Agent off.",
+  };
+}
+
+// ---------- Flow Agent's sessions and answers ----------
+
+async function agentPanel(projectUrl: string | undefined, session?: string) {
+  const { projectId, page } = await projectPage(projectUrl);
+  if (!(await A.panelIsOpen(page))) await C.setAgent(page, true);
+  await A.openPanel(page);
+  if (session) {
+    if (/^new$/i.test(session.trim())) throw new Error('"new" is only for cfm_agent: a new session has nothing to read.');
+    await A.openSession(page, session);
+  }
+  return { projectId, page };
+}
+
+export async function agentSessions(a: { project_url?: string }) {
+  const { page } = await agentPanel(a.project_url);
+  const list = await A.sessions(page);
+  return { count: list.length, sessions: list.map((s) => (s.current ? s : { title: s.title })) };
+}
+
+export async function agentRead(a: { project_url?: string; session?: string; last: number; wait_seconds: number }) {
+  const { page } = await agentPanel(a.project_url, a.session);
+  const deadline = Date.now() + a.wait_seconds * 1000;
+  let talk = await A.readConversation(page, a.last);
+  while (talk.working && Date.now() < deadline) {
+    await sleep(3000);
+    talk = await A.readConversation(page, a.last);
+  }
+  return {
+    ...talk,
+    ...(talk.working ? { note: "The agent is still working: call again with wait_seconds." } : {}),
+    ...(!talk.answers.length ? { note: talk.working ? "No answer yet." : "This session is empty." } : {}),
+  };
+}
+
+export async function agentChoose(a: { project_url?: string; session?: string; choice: string; acknowledge_cost: boolean }) {
+  const { page } = await agentPanel(a.project_url, a.session);
+  const before = await A.readConversation(page);
+  const answer = before.answers[0];
+  const label = answer?.choices.find((c) => c.toLowerCase().includes(a.choice.toLowerCase())) ?? a.choice;
+  if (costsMoney(label, answer?.text ?? "") && !a.acknowledge_cost) {
+    throw new Error(`"${label}" may cost credits or money, so it was not pressed. Ask the user, then pass acknowledge_cost: true.`);
+  }
+  const pressed = await A.pressChoice(page, a.choice);
+  await sleep(1500);
+  return { pressed, session: await A.sessionTitle(page), note: "Call cfm_agent_read to see the answer." };
+}
+
+export async function agentSave(a: { project_url?: string; session?: string; folder: string; names?: string[]; prefix?: string; whole_session: boolean }) {
+  const folder = resolveClientPath(a.folder);
+  const { page } = await agentPanel(a.project_url, a.session);
+  const { working } = await A.readConversation(page);
+  mkdirSync(folder, { recursive: true });
+  const got = await A.saveImages(page, folder, a);
+  return {
+    folder,
+    session: await A.sessionTitle(page),
+    saved: got.saved,
+    ...(got.errors.length ? { errors: got.errors } : {}),
+    ...(got.not_found.length ? { not_found: got.not_found } : {}),
+    ...(working ? { note: "The agent is still working: more pictures may come." } : {}),
   };
 }
 
