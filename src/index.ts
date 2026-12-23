@@ -225,8 +225,8 @@ server.registerTool(
     description:
       "Send a multi-image prompt to Flow Agent: switches Agent on, opens the session asked for, attaches references in order " +
       "(Reference A, B, ...), types the prompt and starts it. Does NOT wait: read the answer with cfm_agent_read. One session per character or " +
-      "product keeps references apart. aspect, count and confirm change the project's own agent settings and are left alone unless given; an " +
-      "aspect Flow does not list (e.g. 8:1) goes in the prompt. By default a short first " +
+      "product keeps references apart. aspect, count and confirm change the project's own agent settings, so they are left alone unless given. " +
+      "By default a short first " +
       "line tells the agent: images only, no questions, and which attachment is which reference. Flow Agent shows no price up front, so " +
       "allow_video needs acknowledge_cost: true after the user agreed.",
     inputSchema: {
@@ -234,7 +234,7 @@ server.registerTool(
       prompt: z.string().min(1).max(20000),
       session: z.string().min(1).max(200).optional().describe("Agent session: 'new', or its title (exact, or a unique beginning). Default: the one open now."),
       references: z.array(reference).max(10).default([]),
-      aspect: z.string().regex(/^\d{1,2}:\d{1,2}$/).optional().describe("Agent's image default, e.g. '16:9'."),
+      aspect: z.string().regex(/^\d{1,2}:\d{1,2}$/).optional().describe("Agent's image default as Flow lists it, from 8:1 to 1:8."),
       count: z.number().int().min(1).max(4).optional().describe("Agent's outputs per image."),
       confirm: z.enum(["keep", "never", "always"]).default("keep").describe("Whether the agent asks before generating a video. 'never' lets it spend credits unasked."),
       allow_video: z.boolean().default(false),

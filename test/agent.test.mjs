@@ -8,7 +8,7 @@ import { chromium } from "playwright-core";
 
 process.env.CFM_HOME = mkdtempSync(join(tmpdir(), "cfm-"));
 const A = await import("../dist/agent.js");
-const { costsMoney, parseLimit, stemOf } = await import("../dist/agent-text.js");
+const { aspectItem, costsMoney, numberRepeats, parseLimit, stemOf } = await import("../dist/agent-text.js");
 
 const QUOTA =
   "You asked for 4 images using Nano Banana 3, which has 0 images left in its 24-hour quota and resets in about 2 minutes. " +
@@ -105,10 +105,13 @@ test("presses the button asked for, and only an exact one", async () => {
 });
 
 test("text rules", () => {
+  assert.match("8:1 Wide banner", aspectItem("8:1"));
+  assert.doesNotMatch("21:9 Cinematic", aspectItem("1:9"));
   assert.equal(costsMoney("Switch to Nano Banana 2.1", QUOTA), false);
   assert.equal(costsMoney("Yes, go ahead", "This video costs 20 credits. Shall I start?"), true);
   assert.equal(costsMoney("Upgrade"), true);
   assert.equal(parseLimit("All 4 sheets are ready."), undefined);
+  assert.deepEqual(numberRepeats(["Shaman", "Monk", "shaman"]), ["Shaman", "Monk", "shaman #2"]);
   assert.equal(stemOf("WITCH RUN: a young witch"), "witch_run");
   assert.equal(stemOf("a young witch running to the right side"), "a_young_witch_running_to");
 });

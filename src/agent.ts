@@ -5,7 +5,7 @@ import { sleep } from "./browser.js";
 import { clearBackdrops } from "./compose.js";
 import { DOWNLOAD_DIR } from "./config.js";
 import { nextNumber, placeDownload, safeName } from "./files.js";
-import { parseLimit, stemOf, type Limit } from "./agent-text.js";
+import { numberRepeats, parseLimit, stemOf, type Limit } from "./agent-text.js";
 
 // Flow Agent's side panel: its sessions (one conversation each) and what it answered.
 // The panel holds the whole conversation; the floating prompt box shows only the end of the last answer.
@@ -49,7 +49,7 @@ async function openHistory(page: Page): Promise<void> {
 }
 
 async function readSessions(page: Page): Promise<Session[]> {
-  return panel(page)
+  const list = await panel(page)
     .locator(".session-item-button")
     .evaluateAll((els) =>
       els.map((e) => ({
@@ -57,6 +57,8 @@ async function readSessions(page: Page): Promise<Session[]> {
         current: e.getAttribute("aria-current") === "true",
       })),
     );
+  const titles = numberRepeats(list.map((s) => s.title));
+  return list.map((s, i) => ({ ...s, title: titles[i] }));
 }
 
 export async function sessions(page: Page): Promise<Session[]> {
@@ -71,7 +73,7 @@ export async function sessionTitle(page: Page): Promise<string> {
 }
 
 // "new" starts a session; anything else is a title (exact, or a unique beginning). Flow renames a session by itself
-// after a message, and two sessions can share a title, so a doubtful match is refused rather than guessed.
+// after a message; a doubtful match is refused rather than guessed.
 export async function openSession(page: Page, wanted: string): Promise<string> {
   await openHistory(page);
   if (/^new$/i.test(wanted.trim())) {
@@ -90,7 +92,7 @@ export async function openSession(page: Page, wanted: string): Promise<string> {
     await openPanel(page);
     throw new Error(
       hits.length
-        ? `${hits.length} agent sessions match "${wanted}": ${hits.map((i) => list[i].title).join(", ")}. Rename one in Flow or give more of the title.`
+        ? `${hits.length} agent sessions match "${wanted}": ${hits.map((i) => list[i].title).join(", ")}. Give the full title.`
         : `No agent session is called "${wanted}". The newest ones: ${list.slice(0, 12).map((s) => s.title).join(", ") || "none"}.`,
     );
   }
@@ -122,7 +124,8 @@ export async function readConversation(page: Page, last = 1): Promise<Conversati
           text: [...r.querySelectorAll<HTMLElement>("flow-a2ui-text")].map((e) => flat(e.innerText)).filter(Boolean).join("\n\n"),
           images: [...r.querySelectorAll("flow-a2ui-image-option")].map((o) => {
             const img = o.querySelector("img");
-            return { description: flat(img?.getAttribute("alt")), ready: !!img && img.complete && img.naturalWidth > 0 };
+            // Flow repeats the whole prompt here; the beginning is enough to tell pictures apart.
+            return { description: flat(img?.getAttribute("alt")).slice(0, 160), ready: !!img && img.complete && img.naturalWidth > 0 };
           }),
           choices: [...r.querySelectorAll<HTMLButtonElement>(".choice-container button.option-button")]
             .filter((b) => !b.disabled)

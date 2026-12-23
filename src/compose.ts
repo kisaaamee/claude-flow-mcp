@@ -1,4 +1,5 @@
 import type { Locator, Page } from "playwright-core";
+import { aspectItem } from "./agent-text.js";
 import { sleep } from "./browser.js";
 
 // Everything that drives Flow's prompt box: settings, references, Agent mode, submitting.
@@ -102,7 +103,7 @@ export async function setAgentSettings(page: Page, s: { confirm?: "Never" | "Alw
         else if (await menu.isVisible().catch(() => false)) {
           // Newer Flow: a drop-down instead of a row of radios.
           await menu.click({ timeout: 4000 });
-          const item = page.locator('[role="menuitem"], [role="menuitemradio"], [role="option"]').filter({ hasText: new RegExp(`(^|\\s)${escapeRe(s.aspect)}\\s*$`) }).first();
+          const item = page.locator('[role="menuitem"], [role="menuitemradio"], [role="option"]').filter({ hasText: aspectItem(s.aspect) }).first();
           if (await item.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) await item.click({ timeout: 4000 });
           else {
             notes.push(`agent image defaults have no ${s.aspect}; say the aspect ratio in the prompt instead`);

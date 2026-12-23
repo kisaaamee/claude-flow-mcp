@@ -35,7 +35,7 @@ Generation (`cfm_generate`, `cfm_agent`) starts a job and returns at once: there
 Flow Agent answers in its side panel, and the assistant can follow that conversation too:
 
 - `cfm_agent` takes a `session` (`new`, or a session's title), so each character or product keeps its own references;
-- `cfm_agent_sessions` lists the sessions, `cfm_agent_read` returns the answer: text, pictures, offered buttons, a used-up
+- `cfm_agent_sessions` lists the sessions (repeated titles as "Title #2"), `cfm_agent_read` returns the answer: text, pictures, offered buttons, a used-up
   image quota, and whether the agent is still working (`wait_seconds` waits for it);
 - `cfm_agent_choose` presses an offered button such as "Switch to Nano Banana 2.1", and refuses one that can cost money
   until the user agrees;

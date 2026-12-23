@@ -13,6 +13,19 @@ export function parseLimit(text: string): Limit | undefined {
   return { model: models[models.length - 1]?.[0] ?? "unknown", left: Number(left[1]), ...(resets ? { resets_in: resets[1] } : {}) };
 }
 
+// Flow lets sessions share a title: from the second one on (newest first) they are told apart as "Title #2", "Title #3".
+export function numberRepeats(titles: string[]): string[] {
+  const met = new Map<string, number>();
+  return titles.map((t) => {
+    const n = (met.get(t.toLowerCase()) ?? 0) + 1;
+    met.set(t.toLowerCase(), n);
+    return n > 1 ? `${t} #${n}` : t;
+  });
+}
+
+// Flow's drop-down names a ratio with a hint: "8:1 Wide banner". "1:1" must not match "21:1" or "1:10".
+export const aspectItem = (aspect: string) => new RegExp(`(^|\\s)${aspect}(\\s|$)`);
+
 // A choice that can cost money. The label may be a bare "Yes, go ahead", so the question above it counts too; there
 // "upgrade" does not, because the quota notice always mentions it next to the harmless "Switch to <model>".
 export const costsMoney = (label: string, question = "") =>
