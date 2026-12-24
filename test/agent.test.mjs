@@ -19,12 +19,16 @@ const answer = (inner, done = true) => `<div class="agent-row message-row"><div 
 const text = (t) => `<flow-a2ui-text><p>${t}</p></flow-a2ui-text>`;
 const picture = (alt) => `<flow-a2ui-image-option><img alt="${alt}" src="https://flow.google.com/asb/${alt.length}=w512-h64-rw"></flow-a2ui-image-option>`;
 const option = (t, off = "") => `<div class="choice-container"><button class="option-button" ${off}><span class="option-label"><mat-icon>prompt_suggestion</mat-icon><span>${t}</span></span></button></div>`;
+// Like Flow: the seventh picture appears only after "See all".
+const gallery = (n) => `<div>${Array.from({ length: 6 }, (_, i) => picture(`MONK ${i + 1}: a monk`)).join("")}
+  <button class="expand-button" onclick="this.insertAdjacentHTML('beforebegin', this.dataset.rest); this.textContent = 'See less'" data-rest='${picture(`MONK ${n}: a monk`)}'>See all</button></div>`;
 const user = `<div class="message-row user-row">Draw a witch</div>`;
 
 const CHATS = {
   Witch: user + answer(text(QUOTA) + option("Switch to Nano Banana 2.1", "disabled")) + user +
     answer(text("Here they are.") + picture("WITCH RUN: a young witch") + picture("WITCH RUN: a young witch, take two") + picture("WITCH HEAVY: a young witch") + text("All done.")),
   "Shaman one": user + answer(text(QUOTA) + option("Switch to Nano Banana 2.1")),
+  Monk: user + answer(text("Seven sheets.") + gallery(7)),
   "Shaman two": user + answer(text("Drawing"), false),
 };
 const PAGE = `<body><button id="dock" onclick="dock()">Use side panel</button><script>
@@ -73,10 +77,10 @@ test("sees an answer still being written, a used-up quota, and only live buttons
 
 test("lists sessions and never guesses between two", async () => {
   await A.openPanel(page);
-  assert.deepEqual((await A.sessions(page)).map((s) => s.title), ["Witch", "Shaman one", "Shaman two"]);
+  assert.deepEqual((await A.sessions(page)).map((s) => s.title), ["Witch", "Shaman one", "Monk", "Shaman two"]);
   assert.equal(await A.sessionTitle(page), "Witch", "back in the conversation");
   await assert.rejects(A.openSession(page, "Shaman"), /2 agent sessions match/);
-  await assert.rejects(A.openSession(page, "Monk"), /No agent session is called "Monk"/);
+  await assert.rejects(A.openSession(page, "Baker"), /No agent session is called "Baker"/);
 });
 
 test("starts an empty session", async () => {
@@ -93,6 +97,16 @@ test("saves pictures under their sheet names and never overwrites", async () => 
   const all = await A.saveImages(page, folder, { whole_session: true });
   assert.deepEqual(all.errors, []);
   assert.deepEqual(readdirSync(folder).sort(), ["witch_heavy-01.png", "witch_run-01.png", "witch_run-02.png", "witch_run-03.png", "witch_run-04.png"]);
+});
+
+test("opens a long gallery to see every picture", async () => {
+  await A.openPanel(page);
+  await A.openSession(page, "Monk");
+  assert.equal((await A.readConversation(page)).answers[0].images.length, 7);
+  await page.reload();
+  await A.openPanel(page);
+  await A.openSession(page, "Monk");
+  assert.equal((await A.saveImages(page, mkdtempSync(join(tmpdir(), "cfm-out-")), { whole_session: false })).saved.length, 7);
 });
 
 test("presses the button asked for, and only an exact one", async () => {

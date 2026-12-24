@@ -109,9 +109,20 @@ export type AgentImage = { description: string; ready: boolean };
 export type Answer = { text: string; images: AgentImage[]; choices: string[] };
 export type Conversation = { session: string; working: boolean; answers: Answer[]; limit?: Limit };
 
+// Flow shows only the first six pictures of an answer; the rest are not in the page until "See all" is pressed.
+async function expandGalleries(page: Page): Promise<void> {
+  const more = panel(page).locator(".agent-row button.expand-button").filter({ hasText: /See all/ });
+  for (let i = 0; i < 50 && (await more.count()); i++) {
+    const left = await more.count();
+    await more.last().click({ timeout: 5000 });
+    for (let k = 0; k < 20 && (await more.count()) === left; k++) await sleep(150);
+  }
+}
+
 // Reads the open conversation. The agent is still working while its last answer has no action bar (thumbs, copy)
 // or the last message is the user's own.
 export async function readConversation(page: Page, last = 1): Promise<Conversation> {
+  await expandGalleries(page);
   const raw = await panel(page).evaluate((root) => {
     const flat = (t: string | null | undefined) => (t ?? "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
     const rows = [...root.querySelectorAll<HTMLElement>(".message-row")];
@@ -172,6 +183,7 @@ export async function saveImages(
   const rows = panel(page).locator(".agent-row");
   const count = await rows.count();
   if (!count) throw new Error("This agent session has no answers yet.");
+  await expandGalleries(page);
   const saved: SavedImage[] = [];
   const errors: string[] = [];
   const unmatched = new Set(o.names ?? []);
