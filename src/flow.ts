@@ -341,7 +341,7 @@ async function directImage(page: Page, tile: Tile, stem: string, minWidth = 1000
       if (!src) return { why: "no picture in the tile" };
       const url = src.currentSrc || src.src;
       // googleusercontent-style addresses carry a size suffix (=w512-h512...); =s0 asks for the original.
-      const sized = /googleusercontent\.com\//.test(url);
+      const sized = /googleusercontent\.com\/|flow\.google\.com\/asb\//.test(url);
       const candidates = [...new Set([sized ? url.replace(/=([swh]\d+[^/?#]*|[a-z]\d+(-[a-z0-9]+)*)$/i, "=s0") : url, url])];
       let last = "";
       for (const c of candidates) {

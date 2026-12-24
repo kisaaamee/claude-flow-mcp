@@ -1,4 +1,5 @@
 import type { Locator, Page } from "playwright-core";
+import { aspectItem } from "./agent-text.js";
 import { sleep } from "./browser.js";
 
 // Everything that drives Flow's prompt box: settings, references, Agent mode, submitting.
@@ -40,9 +41,10 @@ async function closeAgentPanels(page: Page): Promise<void> {
     await back.click({ timeout: 4000 }).catch(() => {});
     await sleep(700);
   }
-  // The agent's session panel covers the plain prompt box.
-  if (await page.getByRole("button", { name: "Start new session" }).isVisible().catch(() => false)) {
-    await page.getByRole("button", { name: "Close", exact: true }).click({ timeout: 4000 }).catch(() => {});
+  // The agent's side panel takes over the prompt box, and the Agent switch exists only while the panel is closed.
+  const close = page.locator("flow-agent-panel").getByRole("button", { name: "Close", exact: true });
+  if (await close.isVisible().catch(() => false)) {
+    await close.click({ timeout: 4000 }).catch(() => {});
     await sleep(800);
   }
 }
@@ -68,9 +70,11 @@ export async function setAgent(page: Page, on: boolean): Promise<void> {
   if ((await agentIsOn(page)) !== on) throw new Error(`Could not switch Flow Agent ${on ? "on" : "off"}${why ? ` (${why.slice(0, 160)})` : ""}.`);
 }
 
-// The agent's own settings: whether it asks before generating, and its image defaults.
-export async function setAgentSettings(page: Page, s: { confirm: "Never" | "Always"; aspect?: string; count?: number }): Promise<string[]> {
+// The agent's own settings: whether it asks before generating a video, and its image defaults. They belong to the
+// project and stay after the call, so only what was asked for is touched.
+export async function setAgentSettings(page: Page, s: { confirm?: "Never" | "Always"; aspect?: string; count?: number }): Promise<string[]> {
   const notes: string[] = [];
+  if (!s.confirm && !s.aspect && !s.count) return notes;
   await clearBackdrops(page);
   const button = promptBox(page).getByRole("button", { name: /^(Agent s|S)ettings$/ });
   if (!(await button.isVisible().catch(() => false))) {
@@ -81,9 +85,11 @@ export async function setAgentSettings(page: Page, s: { confirm: "Never" | "Alwa
   try {
     const panel = page.locator("flow-agent-panel");
     await page.getByRole("heading", { name: "Agent settings" }).waitFor({ state: "visible", timeout: 8000 });
-    const confirm = panel.getByRole("radio", { name: new RegExp(`^${s.confirm}`) }).first();
-    if (await confirm.isVisible().catch(() => false)) await confirm.click({ timeout: 4000 });
-    else notes.push(`no "${s.confirm}" confirmation option in the agent settings`);
+    if (s.confirm) {
+      const confirm = panel.getByRole("radio", { name: new RegExp(`^${s.confirm}`) }).first();
+      if (await confirm.isVisible().catch(() => false)) await confirm.click({ timeout: 4000 });
+      else notes.push(`no "${s.confirm}" confirmation option in the agent settings`);
+    }
     if (s.aspect || s.count) {
       const defaults = panel.getByRole("button", { name: /^Image defaults/ });
       if (await defaults.isVisible().catch(() => false)) {
@@ -92,11 +98,24 @@ export async function setAgentSettings(page: Page, s: { confirm: "Never" | "Alwa
       }
       if (s.aspect) {
         const r = panel.getByRole("radio", { name: s.aspect, exact: true }).first();
+        const menu = panel.getByRole("button", { name: /^Aspect ratio/ }).first();
         if (await r.isVisible().catch(() => false)) await r.click();
-        else notes.push(`agent image defaults have no ${s.aspect}`);
+        else if (await menu.isVisible().catch(() => false)) {
+          // Newer Flow: a drop-down instead of a row of radios.
+          await menu.click({ timeout: 4000 });
+          const item = page.locator('[role="menuitem"], [role="menuitemradio"], [role="option"]').filter({ hasText: aspectItem(s.aspect) }).first();
+          if (await item.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false)) await item.click({ timeout: 4000 });
+          else {
+            notes.push(`agent image defaults have no ${s.aspect}; say the aspect ratio in the prompt instead`);
+            await clearBackdrops(page);
+          }
+        } else notes.push(`agent image defaults have no ${s.aspect}`);
       }
-      const x = panel.getByRole("radio", { name: `x${s.count ?? 1}`, exact: true }).first();
-      if (await x.isVisible().catch(() => false)) await x.click();
+      if (s.count) {
+        const x = panel.getByRole("radio", { name: `x${s.count}`, exact: true }).first();
+        if (await x.isVisible().catch(() => false)) await x.click();
+        else notes.push(`agent image defaults have no x${s.count}`);
+      }
       await pickAgentImageModel(page);
     }
     const save = page.getByRole("button", { name: "Save", exact: true });
